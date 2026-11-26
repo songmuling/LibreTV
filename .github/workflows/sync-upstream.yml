@@ -17,13 +17,40 @@ jobs:
     steps:
       - name: Checkout target repo
         uses: actions/checkout@v4
-
-      - name: Sync upstream changes
-        id: sync
-        uses: aormsby/Fork-Sync-With-Upstream-action@v3.4.1
         with:
-          upstream_sync_repo: LibreSpark/LibreTV
-          upstream_sync_branch: main
-          target_sync_branch: main
-          target_repo_token: ${{ secrets.GITHUB_TOKEN }}
-          test_mode: false
+          fetch-depth: 0
+
+      - name: Merge upstream (auto-resolve fork-owned files)
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/LibreSpark/LibreTV.git
+          git fetch upstream main
+
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already up to date with upstream."
+            exit 0
+          fi
+
+          # Merge without committing yet.
+          git merge --no-ff --no-commit upstream/main || true
+
+          # Fork-owned files: always keep this fork's versions in the merge
+          # result. The default GITHUB_TOKEN is not allowed to push
+          # workflow-file changes, so any upstream edit under
+          # .github/workflows/ must be held back or the push is rejected
+          # (that restriction is what broke the previous sync action:
+          # upstream commits b055482 and 4771dcd edited ci.yml on
+          # 2026-11-14 and every sync since 2026-11-15 failed).
+          git restore --source=HEAD --staged --worktree .github/workflows/ || true
+          git add .github/workflows/
+
+          # Anything else still conflicted is a real conflict: stop loudly.
+          if [ -n "$(git diff --name-only --diff-filter=U)" ]; then
+            echo "Unresolved merge conflicts in:"
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
+
+          git commit -m "Merge upstream LibreSpark/LibreTV main (auto-resolve: keep fork workflow files)"
+          git push origin main
